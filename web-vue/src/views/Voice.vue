@@ -49,6 +49,16 @@
         </div>
         <div class="voice-header-actions">
           <Button
+            size="sm"
+            variant="outline"
+            class="voice-new-call-mobile"
+            :disabled="call.isBusy.value"
+            @click="createConversation"
+          >
+            <Icon icon="lucide:plus" class="h-3.5 w-3.5" />
+            新通话
+          </Button>
+          <Button
             v-if="call.phase.value === 'live' || call.phase.value === 'connecting'"
             size="sm"
             variant="outline"
@@ -71,7 +81,7 @@
         </div>
       </div>
 
-      <div class="voice-controls">
+      <div class="voice-controls" :class="{ 'voice-controls--live': !isIdle }">
         <label class="voice-control">
           <span>音色</span>
           <select
@@ -670,13 +680,113 @@ onBeforeUnmount(() => {
   opacity: 0.6;
 }
 
+.voice-header-actions .voice-new-call-mobile {
+  display: none;
+}
+
 @media (max-width: 1023px) {
   .voice-workspace {
     grid-template-columns: minmax(0, 1fr);
+    gap: 0;
   }
 
   .voice-history {
     display: none;
+  }
+
+  .voice-header-actions .voice-new-call-mobile {
+    display: inline-flex;
+  }
+}
+
+@media (max-width: 640px) {
+  .voice-main {
+    border-radius: 1rem;
+  }
+
+  .voice-header {
+    min-height: 0;
+    padding: 0.5rem 0.75rem;
+  }
+
+  /* Two-column control grid instead of four wrapped rows eating the
+     transcript: voice/language share a row, microphone spans, the two
+     level meters share the last row. */
+  .voice-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 0.5rem 0.625rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .voice-control {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.25rem;
+    font-size: 0.75rem;
+  }
+
+  .voice-control:nth-child(3) {
+    grid-column: 1 / -1;
+  }
+
+  .voice-control select {
+    width: 100%;
+    max-width: none;
+    min-height: 2.5rem;
+    font-size: 1rem;
+  }
+
+  .voice-meter {
+    font-size: 0.75rem;
+  }
+
+  .voice-meter-bar {
+    width: auto;
+    flex: 1 1 auto;
+  }
+
+  /* During a call the selects are disabled anyway; collapse to just the
+     level meters so the transcript gets the screen. */
+  .voice-controls--live .voice-control {
+    display: none;
+  }
+
+  .voice-transcript {
+    padding: 0.75rem 0.625rem;
+  }
+
+  .voice-message {
+    max-width: 88%;
+    margin-bottom: 0.5rem;
+    padding: 0.5rem 0.75rem;
+  }
+
+  .voice-message--assistant,
+  .voice-message--live {
+    margin-right: auto;
+  }
+
+  .voice-call-actions {
+    padding: 0.5rem 0.625rem;
+  }
+
+  .voice-call-actions > * {
+    min-height: 2.75rem;
+    flex: 1 1 0;
+  }
+
+  .voice-composer {
+    padding: 0.5rem 0.625rem calc(0.5rem + env(safe-area-inset-bottom));
+  }
+
+  .voice-composer-input {
+    min-height: 2.75rem;
+    font-size: 1rem;
+  }
+
+  .voice-composer > * {
+    min-height: 2.75rem;
   }
 }
 </style>

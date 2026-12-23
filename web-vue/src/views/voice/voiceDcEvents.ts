@@ -15,6 +15,8 @@ export interface VoiceCaptionState {
   role: VoiceCaptionRole
   messageId: string
   text: string
+  /** Index of the content part the caption text is taken from, -1 if none yet. */
+  partIndex: number
 }
 
 export interface VoiceUpstreamIds {
@@ -33,6 +35,7 @@ export const EMPTY_CAPTION: VoiceCaptionState = {
   role: '',
   messageId: '',
   text: '',
+  partIndex: -1,
 }
 
 type JsonObject = Record<string, unknown>
@@ -131,20 +134,42 @@ function extractTextParts(parts: unknown): string {
     .trim()
 }
 
-function captionTextFromMessageParts(parts: unknown): string {
-  if (!Array.isArray(parts)) return ''
-  return parts
-    .map((part) => {
-      if (typeof part === 'string') return part
-      if (!isObject(part)) return ''
-      if (typeof part.text === 'string') return part.text
-      if (typeof part.content === 'string') return part.content
-      if (typeof part.transcript === 'string') return part.transcript
-      return ''
-    })
-    .filter(Boolean)
-    .join('\n')
-    .trim()
+function captionPartText(part: unknown): string {
+  if (typeof part === 'string') return part
+  if (!isObject(part)) return ''
+  if (typeof part.text === 'string') return part.text
+  if (typeof part.content === 'string') return part.content
+  if (typeof part.transcript === 'string') return part.transcript
+  return ''
+}
+
+/**
+ * Pick the one content part the caption should follow. A voice message can
+ * carry both a model-text part and an `audio_transcription` part, and the
+ * two routinely differ (the text channel and the spoken channel are not
+ * word-for-word). Joining them splices two different sentences together,
+ * so prefer the transcription of what was actually said/heard and ignore
+ * the rest.
+ */
+function chooseCaptionPart(
+  parts: unknown,
+  role: VoiceCaptionRole,
+): { text: string, partIndex: number } {
+  if (!Array.isArray(parts)) return { text: '', partIndex: -1 }
+  const wantedDirection = role === 'assistant' ? 'out' : 'in'
+  let firstText: { text: string, partIndex: number } | null = null
+  let anyTranscription: { text: string, partIndex: number } | null = null
+  for (let index = 0; index < parts.length; index += 1) {
+    const part = parts[index]
+    const text = captionPartText(part)
+    if (!text.trim()) continue
+    if (!firstText) firstText = { text, partIndex: index }
+    if (isObject(part) && part.content_type === 'audio_transcription') {
+      if (part.direction === wantedDirection) return { text, partIndex: index }
+      if (!anyTranscription) anyTranscription = { text, partIndex: index }
+    }
+  }
+  return anyTranscription ?? firstText ?? { text: '', partIndex: -1 }
 }
 
 /**
@@ -161,6 +186,7 @@ export function applyCaptionDelta(
     role: state.role,
     messageId: state.messageId,
     text: state.text,
+    partIndex: state.partIndex,
   }
   if (!isObject(delta)) return next
 
@@ -180,11 +206,12 @@ export function applyCaptionDelta(
       }
     }
     if (role !== 'assistant' && role !== 'user') return next
-    const text = captionTextFromMessageParts(parts)
+    const chosen = chooseCaptionPart(parts, role as VoiceCaptionRole)
     return {
       role: role as VoiceCaptionRole,
       messageId: cleanString(message.id) || next.messageId,
-      text,
+      text: chosen.text,
+      partIndex: chosen.partIndex,
     }
   }
 
@@ -192,8 +219,14 @@ export function applyCaptionDelta(
   let appended = ''
   for (const operation of delta.v) {
     if (!isObject(operation) || operation.o !== 'append') continue
-    if (!/^\/message\/content\/parts\/\d+\/text$/.test(cleanString(operation.p))) continue
-    appended += cleanString(operation.v)
+    const match = /^\/message\/content\/parts\/(\d+)\/text$/.exec(cleanString(operation.p))
+    if (!match) continue
+    // Append operations for different parts are different text streams
+    // (model text vs spoken transcription); only follow the chosen part.
+    const index = Number(match[1])
+    if (next.partIndex < 0) next.partIndex = index
+    if (index !== next.partIndex) continue
+    if (typeof operation.v === 'string') appended += operation.v
   }
   if (appended) next.text += appended
   return next

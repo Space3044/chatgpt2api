@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
++ [优化] 语音面板手机界面：控制区改两列网格（音色/语言同行、麦克风整行、两个音量条同行），通话中自动收起已禁用的下拉框只留音量条，字幕区拿到更多高度；历史侧栏在手机上隐藏后补了顶栏「新通话」按钮；气泡限宽 88% 分左右，静音/打断/发送按钮加大触控高度，输入框字号 16px 防聚焦缩放，底部留安全区。
++ [修复] 语音通话中发文字对方没反应、“打断对方”同样无效：DataChannel 出站事件之前是裸发的，上游要求外层包 `data_message` 信封（与入站同一形状），裸事件被静默丢弃。`sendDcEvent` 现在统一包信封，文字发送改走同一出口。
++ [修复] 语音字幕和实际说话内容对不上、同一句拆成多个气泡还带拼接乱码：一条语音消息同时带模型文字 part 和 `audio_transcription` 转写 part，两者本就不逐字相同，之前把所有 part 拼在一起、append 操作也不分 part 全部追加。现在字幕只跟随转写 part（实际说出/听到的内容），append 只认选中的 part 且不 trim 掉空格；同一轮的 Realtime 风格 transcript 事件与 `chat_message_delta` 重复时不再另起气泡。
+
 ## 3.2.10+voice.10.4 - 2026-11-29
 
 + [新增] Studio 对话和画图输入框支持语音输入：点击话筒按钮开始录音，再点一次结束并识别，识别结果插回输入框。音频由浏览器重采样为 16kHz 单声道 PCM，经 Python 后端 WebSocket `/v1/asr/stream` 发给后端内置的纯 Python cometix-asr 客户端做实时识别；另有独立的 `/v1/asr/postasr`（fmt + NER）和 `/v1/asr/config`。没有额外的 sidecar 进程；Mock 模式没有移植；后处理的 app key 没有仓库内默认值，必须在 VPS 的 `.env` 里设置 `COMETIX_APP_KEY`。

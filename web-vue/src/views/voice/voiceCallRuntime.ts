@@ -111,6 +111,12 @@ export function useVoiceCallRuntime(transcript: VoiceTranscriptRuntime) {
   let calibrationEndsAt = 0
   let calibrationSamples: number[] = []
   let streamingCaption: VoiceCaptionState = { ...EMPTY_CAPTION }
+  // Last chat_message_delta caption per role; Realtime-style transcript
+  // events for the same turn are duplicates of it, not new messages.
+  const lastChatCaptionAt: Record<'user' | 'assistant', number> = {
+    user: 0,
+    assistant: 0,
+  }
 
   let callTimer: number | null = null
   let persistTimer: number | null = null
@@ -308,17 +314,20 @@ export function useVoiceCallRuntime(transcript: VoiceTranscriptRuntime) {
           || next.messageId !== previous.messageId
           || next.text !== previous.text)
       ) {
+        lastChatCaptionAt[next.role] = Date.now()
         rememberCaption(next.role, next.text, next.messageId)
       }
       return
     }
 
     if (type.includes('input_audio') && type.includes('transcription')) {
+      if (Date.now() - lastChatCaptionAt.user < 20_000) return
       const text = extractTranscriptText(obj, inner)
       if (text) rememberCaption('user', text, '')
       return
     }
     if (type.includes('audio_transcript') || type.includes('response.audio_transcript')) {
+      if (Date.now() - lastChatCaptionAt.assistant < 20_000) return
       const text = extractTranscriptText(obj, inner)
       if (text) rememberCaption('assistant', text, '')
     }
@@ -357,7 +366,13 @@ export function useVoiceCallRuntime(transcript: VoiceTranscriptRuntime) {
     if (!dc || dc.readyState !== 'open') {
       throw new Error('语音通道尚未建立')
     }
-    dc.send(JSON.stringify(event))
+    // Upstream transceiver expects every outbound event wrapped in the
+    // `data_message` envelope, same shape as inbound (see unwrapDcEvent).
+    // A bare event is silently dropped: no error, no reply.
+    dc.send(JSON.stringify({
+      type: 'data_message',
+      data: JSON.stringify(event),
+    }))
   }
 
   function buildBaseUserMessage(content: Record<string, unknown>) {
@@ -785,11 +800,10 @@ export function useVoiceCallRuntime(transcript: VoiceTranscriptRuntime) {
         content_type: 'text',
         parts: [clean],
       })
-      if (!dc || dc.readyState !== 'open') return false
-      dc.send(JSON.stringify({
+      sendDcEvent({
         type: 'relay_message',
         payload: { type: 'relay_message', message },
-      }))
+      })
       upstreamParentMessageId.value = message.id
       schedulePersistUpstreamContext()
       return true
